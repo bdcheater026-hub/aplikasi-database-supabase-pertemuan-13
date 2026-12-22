@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Network Security Config (Slide 14):
+  - Wajib HTTPS/TLS (cleartextTrafficPermitted="false") secara global untuk mencegah penyadapan MitM di Wi-Fi publik.
+  - HTTP hanya diizinkan khusus localhost emulator (10.0.2.2) saat development lokal.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">10.0.2.2</domain>
+    </domain-config>
+</network-security-config>

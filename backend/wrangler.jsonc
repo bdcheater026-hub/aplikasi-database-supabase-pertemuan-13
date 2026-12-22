@@ -1,0 +1,48 @@
+// =====================================================================
+// wrangler.jsonc
+// File konfigurasi resmi Cloudflare Workers untuk backend aplikasi ini.
+//
+// PENTING (Keamanan):
+// - SUPABASE_URL boleh ditaruh di "vars" karena bukan kunci rahasia.
+// - SUPABASE_SECRET_KEY TIDAK ditaruh di file ini! Secret key disimpan
+//   terenkripsi di server Cloudflare (via `npx wrangler secret put SUPABASE_SECRET_KEY`)
+//   supaya aman walaupun repository GitHub bersifat Public.
+// =====================================================================
+{
+  // Nama service Worker di Cloudflare (muncul sebagai https://<name>.<subdomain>.workers.dev)
+  "name": "api-tugas-kuliah-028",
+
+  // File utama kode backend Worker
+  "main": "src/worker.js",
+
+  // Tanggal kompatibilitas runtime Cloudflare Workers
+  "compatibility_date": "2026-12-20",
+
+  // Aktifkan URL publik *.workers.dev supaya bisa langsung diakses aplikasi Android
+  "workers_dev": true,
+
+  // Jalankan Worker dekat lokasi database Supabase (AWS eu-west-1 / Ireland) biar makin cepat
+  "placement": {
+    "region": "aws:eu-west-1"
+  },
+
+  // Variabel non-rahasia (alamat project Supabase aplikasidatabase028)
+  "vars": {
+    "SUPABASE_URL": "https://vlblolpkgfkkdnjfcvjx.supabase.co"
+  },
+
+  // Aktifkan pencatatan log & trace di dashboard Cloudflare untuk memudahkan monitoring/debugging
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  }
+}

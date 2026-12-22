@@ -1,0 +1,8 @@
+# Salin file ini menjadi `.dev.vars` (atau `.env` lokal) jika menjalankan `npx wrangler dev`.
+# JANGAN PERNAH meng-commit file `.dev.vars` / `.env` berisi secret asli ke GitHub!
+# Untuk server production Cloudflare, simpan secret terenkripsi dengan:
+#   npx wrangler secret put SUPABASE_SECRET_KEY
+#   npx wrangler secret put JWT_SECRET
+
+SUPABASE_SECRET_KEY=isi_secret_key_supabase_di_sini
+JWT_SECRET=isi_kunci_rahasia_jwt_minimal_32_karakter_acak_di_sini
