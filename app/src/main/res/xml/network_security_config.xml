@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Network Security Config (Slide 14):
-  - Wajib HTTPS/TLS (cleartextTrafficPermitted="false") secara global untuk mencegah penyadapan MitM di Wi-Fi publik.
-  - HTTP hanya diizinkan khusus localhost emulator (10.0.2.2) saat development lokal.
+  - Secara global (production), koneksi wajib HTTPS (cleartextTrafficPermitted="false")
+    supaya trafik tidak bisa disadap di Wi-Fi publik.
+  - Khusus saat development memakai `wrangler dev` lokal di komputer, HTTP hanya diizinkan
+    ke alamat emulator (10.0.2.2) dan localhost (127.0.0.1).
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">10.0.2.2</domain>
+        <domain includeSubdomains="true">127.0.0.1</domain>
+        <domain includeSubdomains="true">localhost</domain>
     </domain-config>
 </network-security-config>

@@ -19,9 +19,7 @@ import kotlinx.coroutines.launch
  * TugasViewModel.kt
  *
  * Otak dari layar daftar tugas kuliah (TugasScreen).
- * Semua aksi dari user (tambah mata kuliah, tambah/ubah/centang/hapus tugas, tambah/hapus catatan)
- * masuk ke `onEvent()`, lalu diproses di background thread (`viewModelScope.launch`) lewat
- * `TugasRepository` yang sudah otomatis membawa JWT Bearer Token.
+ * Mengatur CRUD mata kuliah, tugas, foto lampiran tugas di Supabase, dan catatan.
  */
 class TugasViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -34,11 +32,9 @@ class TugasViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(TugasUiState())
     val uiState: StateFlow<TugasUiState> = _uiState.asStateFlow()
 
-    // Penanda biar input nama lokal cuma diisi otomatis dari DataStore sekali di awal
     private var namaInputDisiapkan = false
 
     init {
-        // Pantau perubahan nama mahasiswa lokal di DataStore
         viewModelScope.launch {
             repository.namaPengguna.collect { nama ->
                 _uiState.update { state ->
@@ -48,7 +44,6 @@ class TugasViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        // Pantau perubahan saklar filter "Hanya Belum Selesai" -> tiap berubah, muat ulang dari server
         viewModelScope.launch {
             repository.hanyaBelumSelesai.collect { hanyaBelum ->
                 _uiState.update { it.copy(hanyaBelumSelesai = hanyaBelum) }
@@ -59,7 +54,6 @@ class TugasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Dipanggil oleh LaunchedEffect(currentUser.id) supaya tiap ganti akun, data yang tampil ikut berganti
     fun muatDataPenggunaAktif() {
         if (!tokenManager.isLoggedIn()) return
         _uiState.update {
@@ -73,7 +67,6 @@ class TugasViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { muatUlang() }
     }
 
-    // Pintu masuk semua event (aksi klik/ketik) dari TugasScreen
     fun onEvent(event: TugasEvent) {
         when (event) {
             is TugasEvent.NamaTugasBerubah ->
@@ -82,6 +75,7 @@ class TugasViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(mataKuliahDipilihId = event.id, pesan = null) }
             TugasEvent.Simpan -> simpan()
             is TugasEvent.ToggleSelesai -> toggleSelesai(event.tugas)
+            is TugasEvent.SimpanFotoTugas -> simpanFotoTugas(event.tugasId, event.fotoBase64)
             is TugasEvent.Hapus -> hapus(event.id)
             is TugasEvent.MulaiUbah -> _uiState.update {
                 it.copy(
@@ -111,7 +105,6 @@ class TugasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Mengambil data mata kuliah, tugas, dan catatan secara bersamaan (paralel pakai async) biar cepat
     private suspend fun muatUlang() {
         if (!tokenManager.isLoggedIn()) return
         val filter = _uiState.value.hanyaBelumSelesai
@@ -133,7 +126,6 @@ class TugasViewModel(application: Application) : AndroidViewModel(application) {
 
         val daftarMk = mk.getOrThrow()
         _uiState.update { state ->
-            // Pastikan pilihan mata kuliah di dropdown tetap valid kalau ada mata kuliah yang dihapus
             val dipilih = state.mataKuliahDipilihId
                 ?.takeIf { id -> daftarMk.any { it.id == id } }
                 ?: daftarMk.firstOrNull()?.id
@@ -151,7 +143,6 @@ class TugasViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(pesan = teks, pesanError = error) }
     }
 
-    // Tambah tugas baru (POST) atau simpan perubahan tugas yang sedang diedit (PATCH)
     private fun simpan() {
         val sekarang = _uiState.value
         val mataKuliahId = sekarang.mataKuliahDipilihId
@@ -184,7 +175,6 @@ class TugasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Membalik status selesai <-> belum selesai saat checkbox dicentang
     private fun toggleSelesai(tugas: Tugas) {
         viewModelScope.launch {
             repository.ubahStatusSelesai(tugas.id, !tugas.selesai)
@@ -193,7 +183,23 @@ class TugasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Menghapus tugas berdasarkan id (di server dicek kepemilikan pengguna_id-nya)
+    // Simpan atau hapus foto lampiran pada sebuah tugas ke database Supabase
+    private fun simpanFotoTugas(tugasId: Long, fotoBase64: String) {
+        viewModelScope.launch {
+            repository.simpanFotoTugas(tugasId, fotoBase64)
+                .onSuccess {
+                    val info = if (fotoBase64.isBlank()) {
+                        "Foto lampiran tugas berhasil dihapus."
+                    } else {
+                        "Foto lampiran tugas berhasil disimpan ke database Supabase."
+                    }
+                    tampilkanPesan(info)
+                    muatUlang()
+                }
+                .onFailure { tampilkanPesan(it.message ?: "Gagal menyimpan foto tugas", true) }
+        }
+    }
+
     private fun hapus(id: Long) {
         viewModelScope.launch {
             repository.hapusTugas(id)
@@ -210,7 +216,6 @@ class TugasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Menambahkan mata kuliah baru milik user yang sedang login
     private fun simpanMataKuliah() {
         val state = _uiState.value
         if (state.namaMkInput.isBlank() || state.dosenMkInput.isBlank()) {
@@ -228,7 +233,6 @@ class TugasViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Menghapus mata kuliah (tugas & catatan di bawahnya ikut terhapus karena ON DELETE CASCADE)
     private fun hapusMataKuliah(id: Long) {
         viewModelScope.launch {
             repository.hapusMataKuliah(id)

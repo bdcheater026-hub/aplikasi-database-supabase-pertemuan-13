@@ -1,0 +1,247 @@
+{
+  "info": {
+    "_postman_id": "a7b8c9d0-0280-4f1a-8b9c-123456789028",
+    "name": "Aplikasi Tugas Kuliah 028 - Auth, JWT, Foto & CRUD",
+    "description": "Koleksi Postman lengkap untuk cek semua endpoint, uji JWT Access Token, Refresh Token Rotation, Autorisasi RBAC (403 Forbidden), simpan foto ke database Supabase, dan CRUD 3 tabel. Bisa dipakai untuk server lokal (wrangler dev di http://127.0.0.1:8787) maupun server Cloudflare Live.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://127.0.0.1:8787", "type": "string" },
+    { "key": "access_token", "value": "", "type": "string" },
+    { "key": "refresh_token", "value": "", "type": "string" },
+    { "key": "mk_id", "value": "1", "type": "string" },
+    { "key": "tugas_id", "value": "1", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "1. Publik - Cek Katalog Endpoint (GET /api)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api"
+      }
+    },
+    {
+      "name": "2. Auth - Register Akun Baru (Auto Simpan Token)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 201) {",
+              "  const res = pm.response.json();",
+              "  pm.collectionVariables.set('access_token', res.access_token);",
+              "  pm.collectionVariables.set('refresh_token', res.refresh_token);",
+              "  console.log('Access Token & Refresh Token otomatis tersimpan!');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"nama\": \"Rafli Postman\",\n  \"username\": \"rafli_postman\",\n  \"email\": \"rafli_postman@kampus.ac.id\",\n  \"password\": \"Password123\",\n  \"role\": \"Mahasiswa\"\n}"
+        },
+        "url": "{{base_url}}/api/auth/register"
+      }
+    },
+    {
+      "name": "3. Auth - Login Username/Email (Auto Simpan Token)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "  const res = pm.response.json();",
+              "  pm.collectionVariables.set('access_token', res.access_token);",
+              "  pm.collectionVariables.set('refresh_token', res.refresh_token);",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"identifier\": \"rafli_postman\",\n  \"password\": \"Password123\"\n}"
+        },
+        "url": "{{base_url}}/api/auth/login"
+      }
+    },
+    {
+      "name": "4. Auth - Cek Profil + Foto (Bearer Token)",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "url": "{{base_url}}/api/auth/profile"
+      }
+    },
+    {
+      "name": "5. Auth - Simpan Foto Profil ke Database (PATCH /api/auth/profile)",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"foto_base64\": \"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\"\n}"
+        },
+        "url": "{{base_url}}/api/auth/profile"
+      }
+    },
+    {
+      "name": "6. Auth - Uji Refresh Token (Perpanjang Access Token)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "  const res = pm.response.json();",
+              "  pm.collectionVariables.set('access_token', res.access_token);",
+              "  pm.collectionVariables.set('refresh_token', res.refresh_token);",
+              "  console.log('Token baru hasil rotasi otomatis tersimpan!');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}"
+        },
+        "url": "{{base_url}}/api/auth/refresh"
+      }
+    },
+    {
+      "name": "7. Uji Keamanan - Akses Tanpa Token (Harus 401 Unauthorized)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/tugas"
+      }
+    },
+    {
+      "name": "8. Uji Autorisasi RBAC - Endpoint Admin (Mahasiswa 403 / Admin 200)",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "url": "{{base_url}}/api/admin/statistik"
+      }
+    },
+    {
+      "name": "9. CRUD - Tambah Mata Kuliah (POST /api/mata-kuliah)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 201) {",
+              "  pm.collectionVariables.set('mk_id', pm.response.json().id);",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"nama\": \"Pemrograman Mobile\",\n  \"dosen\": \"Pak Dosen\"\n}"
+        },
+        "url": "{{base_url}}/api/mata-kuliah"
+      }
+    },
+    {
+      "name": "10. CRUD - Ambil Daftar Mata Kuliah (GET /api/mata-kuliah)",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "url": "{{base_url}}/api/mata-kuliah"
+      }
+    },
+    {
+      "name": "11. CRUD - Tambah Tugas + Foto Lampiran (POST /api/tugas)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code === 201) {",
+              "  pm.collectionVariables.set('tugas_id', pm.response.json().id);",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"nama\": \"Laporan Praktikum Pertemuan 13\",\n  \"mata_kuliah_id\": {{mk_id}},\n  \"foto_base64\": \"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\"\n}"
+        },
+        "url": "{{base_url}}/api/tugas"
+      }
+    },
+    {
+      "name": "12. CRUD - Ambil Daftar Tugas (GET /api/tugas)",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{access_token}}" }
+        ],
+        "url": "{{base_url}}/api/tugas"
+      }
+    },
+    {
+      "name": "13. Auth - Logout & Cabut Refresh Token (POST /api/auth/logout)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}"
+        },
+        "url": "{{base_url}}/api/auth/logout"
+      }
+    }
+  ]
+}

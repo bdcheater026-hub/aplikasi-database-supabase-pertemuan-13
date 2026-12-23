@@ -106,13 +106,13 @@ fun AuthScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Tugas Kuliah Supabase 028",
+            text = "Aplikasi Catatan Sederhana",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary
         )
         Text(
-            text = "Keamanan Mobile: JWT Bearer Token | AES-256 Keystore | Anti-Screenshot (FLAG_SECURE)",
+            text = "Login / Register",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -403,29 +403,5 @@ fun AuthScreen(
             }
         }
 
-        // Info ringkas lapisan proteksi yang aktif di layar Login & Register
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = "Proteksi Keamanan Aktif:",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "- Anti-Screenshot dan Screen Record (WindowManager.LayoutParams.FLAG_SECURE)\n" +
-                        "- Transmisi wajib HTTPS (network_security_config.xml)\n" +
-                        "- Password tidak pernah disimpan di HP, hanya JWT di EncryptedSharedPreferences",
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-        }
     }
 }

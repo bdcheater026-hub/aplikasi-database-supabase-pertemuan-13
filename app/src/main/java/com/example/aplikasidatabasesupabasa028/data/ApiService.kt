@@ -11,40 +11,36 @@ import retrofit2.http.Query
 /**
  * ApiService.kt
  *
- * Daftar seluruh "pintu" (endpoint REST API) yang disediakan backend Cloudflare Workers.
- * Perhatikan bahwa di sini TIDAK perlu menulis `@Header("Authorization")` di tiap fungsi,
- * karena semua header `Authorization: Bearer <token>` sudah otomatis disisipkan oleh `AuthInterceptor`.
+ * Daftar seluruh endpoint REST API backend Cloudflare Workers.
+ * Semua header `Authorization: Bearer <token>` disisipkan otomatis oleh `AuthInterceptor`.
  */
 interface ApiService {
 
-    // ---------------- AUTENTIKASI & AUTORISASI ----------------
+    // ---------------- AUTENTIKASI, PROFIL & AUTORISASI ----------------
 
-    // Daftar akun baru -> password langsung di-hash PBKDF2-SHA256 di server, balas Access + Refresh Token
     @POST("api/auth/register")
     suspend fun register(@Body request: RegisterRequest): AuthResponse
 
-    // Login pakai username/email + password -> balas Access + Refresh Token
     @POST("api/auth/login")
     suspend fun login(@Body request: LoginRequest): AuthResponse
 
-    // Pakai `Call<AuthResponse>` (bukan `suspend`) karena dipanggil sinkron oleh OkHttp TokenAuthenticator
-    // tepat ketika ada request yang terkena HTTP 401 Unauthorized (Access Token kedaluwarsa)
     @POST("api/auth/refresh")
     fun refreshSync(@Body request: RefreshTokenRequest): Call<AuthResponse>
 
-    // Mencabut (revoke) Refresh Token di tabel sesi_refresh supaya sesi benar-benar mati
     @POST("api/auth/logout")
     suspend fun logout(@Body request: LogoutRequest): SuksesResponse
 
-    // Ambil profil user yang sedang login berdasarkan klaim JWT (butuh Bearer Token)
     @GET("api/auth/profile")
     suspend fun ambilProfil(): UserProfile
 
-    // Endpoint khusus Role Admin untuk membuktikan perbedaan Autentikasi (401) vs Autorisasi (403 Forbidden)
+    // Simpan atau hapus foto profil pengguna di tabel `pengguna` Supabase
+    @PATCH("api/auth/profile")
+    suspend fun updateProfil(@Body request: UpdateProfilRequest): UserProfile
+
     @GET("api/admin/statistik")
     suspend fun ambilStatistikAdmin(): AdminStatistikResponse
 
-    // ---------------- MATA KULIAH (TERPROTEKSI BEARER + PEMILIK) ----------------
+    // ---------------- MATA KULIAH ----------------
 
     @GET("api/mata-kuliah")
     suspend fun ambilMataKuliah(): List<MataKuliah>
@@ -55,7 +51,7 @@ interface ApiService {
     @DELETE("api/mata-kuliah")
     suspend fun hapusMataKuliah(@Query("id") id: Long): SuksesResponse
 
-    // ---------------- TUGAS KULIAH (TERPROTEKSI BEARER + PEMILIK) ----------------
+    // ---------------- TUGAS KULIAH ----------------
 
     @GET("api/tugas")
     suspend fun ambilTugas(@Query("belum_selesai") belumSelesai: Boolean? = null): List<Tugas>
@@ -69,7 +65,7 @@ interface ApiService {
     @DELETE("api/tugas")
     suspend fun hapusTugas(@Query("id") id: Long): SuksesResponse
 
-    // ---------------- CATATAN TUGAS (TERPROTEKSI BEARER + PEMILIK) ----------------
+    // ---------------- CATATAN TUGAS ----------------
 
     @GET("api/catatan")
     suspend fun ambilCatatan(): List<Catatan>

@@ -25,14 +25,10 @@ import com.example.aplikasidatabasesupabasa028.ui.theme.Aplikasidatabasesupabasa
 /**
  * MainActivity.kt
  *
- * Ini adalah gerbang utama saat aplikasi pertama kali dijalankan di HP atau Emulator.
- * Ada dua hal penting yang diatur di sini:
- * 1. Memasang `FLAG_SECURE` pada window sebelum layar digambar, supaya halaman Login,
- *    Register, dan layar aplikasi tidak bisa di-screenshot, direkam layar, ataupun diintip
- *    preview-nya dari menu Recent Apps.
- * 2. Memasang `RootAppNavigation()` yang otomatis menentukan tampilan berdasarkan status sesi:
- *    - Kalau belum login -> buka halaman Login & Register (`AuthScreen`).
- *    - Kalau sudah login -> langsung masuk ke Dashboard Profil & Daftar Tugas (`TugasScreen`).
+ * Gerbang utama aplikasi Android:
+ * 1. Memasang `FLAG_SECURE` agar halaman Login, Register, dan layar aplikasi tidak bisa di-screenshot.
+ * 2. Mengatur perpindahan otomatis dari `AuthScreen` (Login & Register) ke `TugasScreen`
+ *    (Dashboard Profil + Foto Kamera ke Supabase + CRUD Tugas Kuliah).
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,12 +40,10 @@ class MainActivity : ComponentActivity() {
             WindowManager.LayoutParams.FLAG_SECURE
         )
 
-        // Biar tampilan aplikasi rapi penuh sampai ke area status bar dan navigation bar
         enableEdgeToEdge()
 
         setContent {
             Aplikasidatabasesupabasa028Theme {
-                // Scaffold memberi jarak aman (innerPadding) supaya konten tidak ketutup jam/status bar
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                     Box(modifier = Modifier.padding(innerPadding)) {
                         RootAppNavigation()
@@ -60,23 +54,17 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/**
- * Pengatur perpindahan layar otomatis berbasis state dari AuthViewModel.
- * Begitu user berhasil login, logout, atau tokennya habis total, layar langsung berpindah sendiri.
- */
 @Composable
 private fun RootAppNavigation(authViewModel: AuthViewModel = viewModel()) {
     val authState by authViewModel.state.collectAsStateWithLifecycle()
 
     when (val s = authState) {
-        // Saat aplikasi baru dibuka dan masih mengecek token tersimpan di EncryptedSharedPreferences
         AuthUiState.CheckingSession -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
         }
 
-        // Saat tombol Login atau Register sedang mengirim request ke Cloudflare Workers
         AuthUiState.Loading -> {
             AuthScreen(
                 isLoading = true,
@@ -85,7 +73,6 @@ private fun RootAppNavigation(authViewModel: AuthViewModel = viewModel()) {
             )
         }
 
-        // Saat user belum punya sesi (atau baru logout / sesi berakhir) -> tampilkan Login & Register
         is AuthUiState.Unauthenticated -> {
             AuthScreen(
                 isLoading = false,
@@ -96,12 +83,12 @@ private fun RootAppNavigation(authViewModel: AuthViewModel = viewModel()) {
             )
         }
 
-        // Saat user sudah terautentikasi dengan JWT -> tampilkan Dashboard Profil & Tugas Kuliah
         is AuthUiState.Authenticated -> {
             TugasScreen(
                 currentUser = s.user,
                 infoKeamanan = s.infoKeamanan,
                 infoError = s.infoError,
+                onSimpanFotoProfil = authViewModel::simpanFotoProfil,
                 onUjiAutoRefresh = authViewModel::ujiAutoRefreshToken,
                 onUjiAutorisasiAdmin = authViewModel::ujiAutorisasiAdmin,
                 onLogout = authViewModel::logout

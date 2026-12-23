@@ -1,22 +1,27 @@
 // =====================================================================
 // src/worker.js
 // Backend Serverless di CLOUDFLARE WORKERS untuk Aplikasi Tugas Kuliah 028
-// Dilengkapi Keamanan Pertemuan 13:
-//   1. Secret Management: SUPABASE_SECRET_KEY & JWT_SECRET di Worker Secrets (tidak di kode)
+// Dapat dijalankan lokal memakai `npm run dev` (wrangler dev) maupun live di Cloudflare.
+//
+// Fitur Keamanan Pertemuan 13:
+//   1. Secret Management: SUPABASE_SECRET_KEY & JWT_SECRET di `.dev.vars` (lokal) / Worker Secrets (live)
 //   2. Password Hashing: PBKDF2-HMAC-SHA256 (100.000 iterasi + 16-byte Random Salt + timingSafeEqual)
 //   3. JWT (RFC 7519): Header.Payload.Signature menggunakan HMAC-SHA256 (HS256)
 //   4. Token Lifecycle: Access Token (15 menit) + Refresh Token (7 hari, rotasi otomatis di DB)
 //   5. Authentication (401 Unauthorized) & Authorization (403 Forbidden: RBAC Role & Ownership)
+//   6. Penyimpanan Foto Kamera (Base64 JPEG) pada Profil (`pengguna`) dan Lampiran Tugas (`tugas`)
 // =====================================================================
 
 const ACCESS_TOKEN_TTL = 900;         // 15 menit (900 detik)
 const REFRESH_TOKEN_TTL = 7 * 86400;  // 7 hari (604.800 detik)
 const PBKDF2_ITERATIONS = 100000;     // 100.000 iterasi key stretching
+const MAX_BODY_BYTES = 524288;        // 512 KB (cukup untuk foto JPEG terkompresi)
+const MAX_FOTO_CHARS = 400000;        // Batas aman string base64 foto
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-// Header CORS (mengizinkan header Authorization untuk Bearer Token)
+// Header CORS (mengizinkan header Authorization untuk Bearer Token & Postman/Browser)
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
@@ -49,10 +54,26 @@ function ambilId(url) {
   return Number.isInteger(nilai) && nilai > 0 ? nilai : null;
 }
 
+// Validasi string foto base64: boleh null/kosong (untuk hapus foto) atau string base64 <= 400 KB
+function validasiFotoBase64(nilai) {
+  if (nilai === null || nilai === "") return { valid: true, value: null };
+  if (typeof nilai !== "string") return { valid: false, error: "foto_base64 harus berupa teks Base64" };
+  const bersih = nilai.trim();
+  if (bersih.length === 0) return { valid: true, value: null };
+  if (bersih.length > MAX_FOTO_CHARS) {
+    return { valid: false, error: "Ukuran foto terlalu besar (maksimal ~300 KB setelah kompresi)" };
+  }
+  const tanpaPrefix = bersih.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
+  if (!/^[A-Za-z0-9+/=\r\n]+$/.test(tanpaPrefix)) {
+    return { valid: false, error: "Format Base64 foto tidak valid" };
+  }
+  return { valid: true, value: tanpaPrefix.replace(/[\r\n]/g, "") };
+}
+
 async function bacaBodyJson(request) {
   const panjang = Number(request.headers.get("content-length") || "0");
-  if (panjang > 65536) {
-    throw new Error("Ukuran body request terlalu besar");
+  if (panjang > MAX_BODY_BYTES) {
+    throw new Error("Ukuran body request terlalu besar (maksimal 512 KB)");
   }
   try {
     return await request.json();
@@ -134,7 +155,6 @@ async function verifikasiPassword(password, storedHash) {
     return false;
   }
   const parts = storedHash.split("$");
-  // ["", "pbkdf2-sha256", "i=100000", "<salt>", "<hash>"]
   if (parts.length !== 5) return false;
   const iterMatch = /^i=(\d+)$/.exec(parts[2]);
   if (!iterMatch) return false;
@@ -218,7 +238,6 @@ async function verifikasiJwt(token, secret) {
     throw err;
   }
 
-  // Wajib HS256 untuk mencegah serangan Algorithm Confusion / alg:none
   if (!header || header.alg !== "HS256" || header.typ !== "JWT") {
     const err = new Error("Algoritma JWT tidak didukung");
     err.code = "INVALID_ALG";
@@ -312,10 +331,8 @@ async function panggilSupabase(env, pathDanQuery, { method = "GET", body, kembal
   return text ? JSON.parse(text) : null;
 }
 
-/**
- * Menerbitkan pasangan Access Token (15 menit) & Refresh Token (7 hari) + menyimpan hash Refresh Token ke DB.
- */
 async function terbitkanSesiToken(env, user) {
+  // Catatan: foto_base64 TIDAK dimasukkan ke payload JWT supaya ukuran header tetap ringkas
   const accessToken = await buatJwt(
     {
       sub: String(user.id),
@@ -364,13 +381,11 @@ async function terbitkanSesiToken(env, user) {
       email: user.email,
       nama: user.nama,
       role: user.role,
+      foto_base64: user.foto_base64 ?? null,
     },
   };
 }
 
-/**
- * Middleware Autentikasi (AuthN): Mengecek Header `Authorization: Bearer <access_token>`
- */
 async function cekAutentikasi(request, env) {
   const authHeader = request.headers.get("Authorization") || request.headers.get("authorization") || "";
   const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
@@ -411,7 +426,7 @@ export default {
     const method = request.method;
     const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, "") : url.pathname;
 
-    // Logging aman (TANPA mencetak password / JWT token sesuai prinsip Privacy by Design)
+    // Logging aman (TANPA mencetak password / JWT token / foto)
     console.log(JSON.stringify({ message: "incoming_request", method, path }));
 
     if (method === "OPTIONS") {
@@ -429,7 +444,7 @@ export default {
             jwt_algorithm: "HS256 (HMAC-SHA256, RFC 7519)",
             access_token_ttl_detik: ACCESS_TOKEN_TTL,
             refresh_token_ttl_detik: REFRESH_TOKEN_TTL,
-            secret_storage: "Cloudflare Worker Encrypted Secrets + Supabase RLS Enabled",
+            secret_storage: "Cloudflare Worker Encrypted Secrets / .dev.vars + Supabase RLS Enabled",
           },
           daftar_endpoint: [
             { method: "GET", path: "/api", akses: "Publik", fungsi: "Menampilkan status API & daftar seluruh web endpoint" },
@@ -437,10 +452,10 @@ export default {
             { method: "POST", path: "/api/auth/login", akses: "Publik", fungsi: "Login dengan username/email & password -> Access + Refresh Token" },
             { method: "POST", path: "/api/auth/refresh", akses: "Refresh Token", fungsi: "Memperbarui Access Token yang kedaluwarsa (Token Rotation)" },
             { method: "POST", path: "/api/auth/logout", akses: "Publik/Bearer", fungsi: "Mencabut (revoke) Refresh Token di database" },
-            { method: "GET", path: "/api/auth/profile", akses: "Bearer Token", fungsi: "Melihat profil user dari klaim JWT yang terverifikasi" },
+            { method: "GET, PATCH", path: "/api/auth/profile", akses: "Bearer Token", fungsi: "Melihat profil & menyimpan/menghapus foto profil (foto_base64) di Supabase" },
             { method: "GET", path: "/api/admin/statistik", akses: "Bearer + Role Admin", fungsi: "Contoh Autorisasi RBAC (403 Forbidden jika Role Mahasiswa)" },
             { method: "GET/POST/DELETE", path: "/api/mata-kuliah", akses: "Bearer + Pemilik", fungsi: "CRUD Mata Kuliah milik user yang sedang login" },
-            { method: "GET/POST/PATCH/DELETE", path: "/api/tugas", akses: "Bearer + Pemilik", fungsi: "CRUD Tugas Kuliah (+ JOIN mata_kuliah) milik user yang login" },
+            { method: "GET/POST/PATCH/DELETE", path: "/api/tugas", akses: "Bearer + Pemilik", fungsi: "CRUD Tugas Kuliah (+ JOIN mata_kuliah & foto_base64 lampiran) milik user" },
             { method: "GET/POST/DELETE", path: "/api/catatan", akses: "Bearer + Pemilik", fungsi: "CRUD Catatan Tugas milik user yang sedang login" },
           ],
         });
@@ -472,7 +487,6 @@ export default {
           return kirimError(400, "Password minimal 6 karakter");
         }
 
-        // Cek apakah username atau email sudah terdaftar
         const cekUsername = await panggilSupabase(env, `pengguna?username=eq.${encodeURIComponent(username)}&select=id`);
         if (cekUsername.length > 0) {
           return kirimError(409, "Username sudah digunakan, silakan pilih username lain");
@@ -482,10 +496,9 @@ export default {
           return kirimError(409, "Email sudah terdaftar, silakan langsung login");
         }
 
-        // Hash password sebelum disimpan ke Supabase (JANGAN PERNAH simpan plaintext!)
         const passwordHash = await hashPassword(password);
 
-        const hasil = await panggilSupabase(env, "pengguna?select=id,username,email,nama,role,created_at", {
+        const hasil = await panggilSupabase(env, "pengguna?select=id,username,email,nama,role,foto_base64,created_at", {
           method: "POST",
           body: {
             username,
@@ -515,7 +528,7 @@ export default {
         const kolom = identifier.includes("@") ? "email" : "username";
         const daftarUser = await panggilSupabase(
           env,
-          `pengguna?${kolom}=eq.${encodeURIComponent(identifier)}&select=id,username,email,nama,password_hash,role`
+          `pengguna?${kolom}=eq.${encodeURIComponent(identifier)}&select=id,username,email,nama,password_hash,role,foto_base64`
         );
 
         if (!daftarUser || daftarUser.length === 0) {
@@ -566,7 +579,6 @@ export default {
           return kirimError(401, "Refresh token sudah dicabut atau kedaluwarsa, silakan login ulang", "REFRESH_REVOKED");
         }
 
-        // Token Rotation: nonaktifkan refresh token lama agar tidak bisa dipakai ulang (anti-replay)
         await panggilSupabase(env, `sesi_refresh?id=eq.${sesiLama.id}`, {
           method: "PATCH",
           body: { revoked: true },
@@ -574,7 +586,7 @@ export default {
 
         const userList = await panggilSupabase(
           env,
-          `pengguna?id=eq.${sesiLama.pengguna_id}&select=id,username,email,nama,role`
+          `pengguna?id=eq.${sesiLama.pengguna_id}&select=id,username,email,nama,role,foto_base64`
         );
         if (!userList || userList.length === 0) {
           return kirimError(401, "Akun pengguna tidak ditemukan", "USER_NOT_FOUND");
@@ -603,16 +615,68 @@ export default {
       if (!auth.ok) return auth.response;
       const currentUser = auth.user;
 
-      // ==================== 5. AUTH: PROFILE ====================
-      if (path === "/api/auth/profile" && method === "GET") {
-        return kirimJson({
-          id: currentUser.id,
-          username: currentUser.username,
-          email: currentUser.email,
-          nama: currentUser.nama,
-          role: currentUser.role,
-          token_expires_at: new Date(currentUser.exp * 1000).toISOString(),
-        });
+      // ==================== 5. AUTH: PROFILE (GET & PATCH FOTO PROFIL) ====================
+      if (path === "/api/auth/profile") {
+        if (method === "GET") {
+          const rows = await panggilSupabase(
+            env,
+            `pengguna?id=eq.${currentUser.id}&select=id,username,email,nama,role,foto_base64`
+          );
+          const dbUser = rows?.[0];
+          return kirimJson({
+            id: dbUser?.id ?? currentUser.id,
+            username: dbUser?.username ?? currentUser.username,
+            email: dbUser?.email ?? currentUser.email,
+            nama: dbUser?.nama ?? currentUser.nama,
+            role: dbUser?.role ?? currentUser.role,
+            foto_base64: dbUser?.foto_base64 ?? null,
+            token_expires_at: new Date(currentUser.exp * 1000).toISOString(),
+          });
+        }
+
+        if (method === "PATCH") {
+          const body = await bacaBodyJson(request);
+          const perubahan = {};
+
+          if (body.nama !== undefined && body.nama !== null) {
+            const nama = teksWajib(body.nama);
+            if (!nama) return kirimError(400, "Nama tidak boleh kosong");
+            perubahan.nama = nama;
+          }
+
+          if (body.foto_base64 !== undefined) {
+            const cekFoto = validasiFotoBase64(body.foto_base64);
+            if (!cekFoto.valid) return kirimError(400, cekFoto.error);
+            perubahan.foto_base64 = cekFoto.value;
+          }
+
+          if (Object.keys(perubahan).length === 0) {
+            return kirimError(400, "Tidak ada perubahan profil yang dikirim");
+          }
+
+          const updated = await panggilSupabase(
+            env,
+            `pengguna?id=eq.${currentUser.id}&select=id,username,email,nama,role,foto_base64`,
+            {
+              method: "PATCH",
+              body: perubahan,
+              kembalikanData: true,
+            }
+          );
+
+          const u = updated[0];
+          return kirimJson({
+            id: u.id,
+            username: u.username,
+            email: u.email,
+            nama: u.nama,
+            role: u.role,
+            foto_base64: u.foto_base64 ?? null,
+            token_expires_at: new Date(currentUser.exp * 1000).toISOString(),
+          });
+        }
+
+        return kirimError(405, "Method tidak didukung");
       }
 
       // ==================== 6. AUTORISASI RBAC: KHUSUS ADMIN ====================
@@ -669,7 +733,6 @@ export default {
           const id = ambilId(url);
           if (!id) return kirimError(400, "Parameter id wajib berupa angka");
 
-          // Cek Autorisasi Kepemilikan (Anti-IDOR)
           const target = await panggilSupabase(env, `mata_kuliah?id=eq.${id}&select=id,pengguna_id`);
           if (!target || target.length === 0) return kirimError(404, "Mata kuliah tidak ditemukan");
           if (target[0].pengguna_id !== currentUser.id && currentUser.role !== "Admin") {
@@ -683,9 +746,9 @@ export default {
         return kirimError(405, "Method tidak didukung");
       }
 
-      // ==================== 8. TABEL `tugas` (BEARER + KEPEMILIKAN) ====================
+      // ==================== 8. TABEL `tugas` (BEARER + KEPEMILIKAN + FOTO LAMPIRAN) ====================
       if (path === "/api/tugas") {
-        const selectJoin = "select=id,nama,mata_kuliah_id,selesai,created_at,mata_kuliah(nama,dosen)";
+        const selectJoin = "select=id,nama,mata_kuliah_id,selesai,foto_base64,created_at,mata_kuliah(nama,dosen)";
 
         if (method === "GET") {
           let query = `tugas?pengguna_id=eq.${currentUser.id}&${selectJoin}&order=id.desc`;
@@ -705,16 +768,27 @@ export default {
             return kirimError(400, "mata_kuliah_id wajib diisi");
           }
 
-          // Pastikan mata kuliah tersebut milik user ini
           const cekMk = await panggilSupabase(env, `mata_kuliah?id=eq.${mataKuliahId}&select=id,pengguna_id`);
           if (!cekMk || cekMk.length === 0) return kirimError(404, "Mata kuliah tidak ditemukan");
           if (cekMk[0].pengguna_id !== currentUser.id && currentUser.role !== "Admin") {
             return kirimError(403, "Akses ditolak: Mata kuliah tersebut milik pengguna lain", "FORBIDDEN_OWNER");
           }
 
+          const payloadInsert = {
+            nama,
+            mata_kuliah_id: mataKuliahId,
+            pengguna_id: currentUser.id,
+          };
+
+          if (body.foto_base64 !== undefined) {
+            const cekFoto = validasiFotoBase64(body.foto_base64);
+            if (!cekFoto.valid) return kirimError(400, cekFoto.error);
+            payloadInsert.foto_base64 = cekFoto.value;
+          }
+
           const hasil = await panggilSupabase(env, `tugas?${selectJoin}`, {
             method: "POST",
-            body: { nama, mata_kuliah_id: mataKuliahId, pengguna_id: currentUser.id },
+            body: payloadInsert,
             kembalikanData: true,
           });
           return kirimJson(hasil[0], 201);
@@ -752,6 +826,11 @@ export default {
           }
           if (body.selesai !== undefined && body.selesai !== null) {
             perubahan.selesai = Boolean(body.selesai);
+          }
+          if (body.foto_base64 !== undefined) {
+            const cekFoto = validasiFotoBase64(body.foto_base64);
+            if (!cekFoto.valid) return kirimError(400, cekFoto.error);
+            perubahan.foto_base64 = cekFoto.value;
           }
 
           if (Object.keys(perubahan).length === 0) {

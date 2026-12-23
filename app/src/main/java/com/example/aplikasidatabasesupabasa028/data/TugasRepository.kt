@@ -10,11 +10,8 @@ import java.io.IOException
 /**
  * TugasRepository.kt
  *
- * Perantara antara TugasViewModel dengan API CRUD (mata_kuliah, tugas, catatan)
- * serta DataStore lokal untuk pengaturan non-sensitif (nama catatan lokal & filter).
- *
- * Semua panggilan jaringan di sini otomatis memakai `RetrofitClient.getApi(context)`,
- * artinya otomatis membawa Header Bearer Token dan otomatis refresh saat Access Token habis.
+ * Perantara antara TugasViewModel dengan API CRUD (mata_kuliah, tugas + foto lampiran, catatan)
+ * serta DataStore lokal untuk pengaturan non-sensitif.
  */
 class TugasRepository(
     context: Context,
@@ -24,14 +21,13 @@ class TugasRepository(
     private val api: ApiService = RetrofitClient.getApi(appContext)
     private val tokenManager = TokenManager.getInstance(appContext)
 
-    // ---------- Pengaturan lokal non-sensitif (DataStore) ----------
     val namaPengguna: Flow<String> = pengaturan.namaPengguna
     val hanyaBelumSelesai: Flow<Boolean> = pengaturan.hanyaBelumSelesai
 
     suspend fun simpanNama(nama: String) = pengaturan.simpanNama(nama)
     suspend fun simpanHanyaBelumSelesai(nilai: Boolean) = pengaturan.simpanHanyaBelumSelesai(nilai)
 
-    // ---------- Operasi CRUD Mata Kuliah ----------
+    // ---------- Mata kuliah ----------
     suspend fun ambilMataKuliah() = panggilApi { api.ambilMataKuliah() }
 
     suspend fun tambahMataKuliah(nama: String, dosen: String) =
@@ -39,7 +35,7 @@ class TugasRepository(
 
     suspend fun hapusMataKuliah(id: Long) = panggilApi { api.hapusMataKuliah(id) }
 
-    // ---------- Operasi CRUD Tugas Kuliah ----------
+    // ---------- Tugas + Foto Lampiran ----------
     suspend fun ambilTugas(hanyaBelumSelesai: Boolean) =
         panggilApi { api.ambilTugas(if (hanyaBelumSelesai) true else null) }
 
@@ -52,9 +48,13 @@ class TugasRepository(
     suspend fun ubahStatusSelesai(id: Long, selesai: Boolean) =
         panggilApi { api.ubahTugas(id, UbahTugasRequest(selesai = selesai)) }
 
+    // Simpan foto kamera (Base64 JPEG) ke kolom `foto_base64` tugas di database Supabase (kirim "" untuk hapus)
+    suspend fun simpanFotoTugas(id: Long, fotoBase64: String) =
+        panggilApi { api.ubahTugas(id, UbahTugasRequest(fotoBase64 = fotoBase64)) }
+
     suspend fun hapusTugas(id: Long) = panggilApi { api.hapusTugas(id) }
 
-    // ---------- Operasi CRUD Catatan Tugas ----------
+    // ---------- Catatan ----------
     suspend fun ambilCatatan() = panggilApi { api.ambilCatatan() }
 
     suspend fun tambahCatatan(tugasId: Long, isi: String) =
@@ -62,13 +62,6 @@ class TugasRepository(
 
     suspend fun hapusCatatan(id: Long) = panggilApi { api.hapusCatatan(id) }
 
-    /**
-     * Pembungkus semua panggilan API CRUD:
-     * - Menangkap error koneksi (IOException).
-     * - Jika tetap dapat HTTP 401 (artinya Refresh Token juga sudah kedaluwarsa),
-     *   langsung bersihkan sesi dan lempar `SessionExpiredException` supaya user kembali ke Login.
-     * - Jika dapat error lain (misal 403 Forbidden / 400 Bad Request), baca pesan dari server.
-     */
     private suspend inline fun <T> panggilApi(blok: () -> T): Result<T> = try {
         Result.success(blok())
     } catch (e: CancellationException) {

@@ -1,10 +1,10 @@
 -- =====================================================================
--- SKEMA DATABASE SUPABASE (PostgreSQL) + AUTENTIKASI & AUTORISASI
+-- SKEMA DATABASE SUPABASE (PostgreSQL) + AUTENTIKASI, AUTORISASI & FOTO
 -- Aplikasi Daftar Tugas Kuliah 028
 -- Tabel: pengguna, sesi_refresh, mata_kuliah, tugas, catatan
 -- =====================================================================
 
--- 1. Tabel Akun Pengguna (Password di-hash PBKDF2-HMAC-SHA256 + Random Salt)
+-- 1. Tabel Akun Pengguna (Password di-hash PBKDF2-HMAC-SHA256 + Random Salt + Foto Profil)
 create table if not exists public.pengguna (
   id            bigint generated always as identity primary key,
   username      text        not null unique,
@@ -12,6 +12,7 @@ create table if not exists public.pengguna (
   nama          text        not null,
   password_hash text        not null,
   role          text        not null default 'Mahasiswa' check (role in ('Mahasiswa', 'Admin')),
+  foto_base64   text,
   created_at    timestamptz not null default now()
 );
 
@@ -34,13 +35,14 @@ create table if not exists public.mata_kuliah (
   created_at  timestamptz not null default now()
 );
 
--- 4. Tabel Tugas
+-- 4. Tabel Tugas (Dilengkapi foto_base64 untuk menyimpan foto lampiran kamera di database)
 create table if not exists public.tugas (
   id              bigint generated always as identity primary key,
   pengguna_id     bigint      references public.pengguna(id) on delete cascade,
   nama            text        not null,
   mata_kuliah_id  bigint      not null references public.mata_kuliah(id) on delete cascade,
   selesai         boolean     not null default false,
+  foto_base64     text,
   created_at      timestamptz not null default now()
 );
 

@@ -1,14 +1,28 @@
 package com.example.aplikasidatabasesupabasa028.ui
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -32,9 +46,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.aplikasidatabasesupabasa028.data.Catatan
@@ -42,30 +61,105 @@ import com.example.aplikasidatabasesupabasa028.data.Tugas
 import com.example.aplikasidatabasesupabasa028.data.UserProfile
 import com.example.aplikasidatabasesupabasa028.data.formatWaktu
 
+// Penanda target foto mana yang sedang diambil dari kamera: Foto Profil atau Foto Lampiran Tugas
+private sealed interface TargetKamera {
+    data object FotoProfil : TargetKamera
+    data class FotoTugas(val tugasId: Long) : TargetKamera
+}
+
 /**
  * TugasScreen.kt
  *
- * Halaman utama setelah user berhasil Login/Register.
- * Isinya disusun urut dari atas ke bawah:
- * 1. KartuProfilKeamanan -> menampilkan profil dari JWT, tombol Uji Token Expired (Auto-Refresh),
- *    tombol Uji Endpoint Admin (Autorisasi RBAC 200 vs 403), dan tombol Logout.
- * 2. CameraPermissionCard -> demo Runtime Permission Kamera secara Just-in-Time.
- * 3. KartuPengaturan -> pengaturan ringan lokal memakai DataStore.
- * 4. KartuMataKuliah, FormTugas, dan DaftarTugas -> CRUD 3 tabel Supabase milik user aktif.
+ * Halaman utama setelah user berhasil login.
+ * Tidak lagi menampilkan kartu izin kamera mentah di layar:
+ * izin kamera (Runtime Permission) baru diminta secara Just-in-Time tepat saat pengguna
+ * menekan tombol "Ambil Foto" pada Foto Profil atau pada Kartu Tugas.
+ * - Jika izin kamera DISETUJUI -> langsung membuka Kamera Android lalu hasil foto dikompres
+ *   dan disimpan permanen ke kolom `foto_base64` di database Supabase.
+ * - Jika izin kamera DITOLAK -> kamera tidak dibuka dan muncul pesan penjelasan ramah.
  */
 @Composable
 fun TugasScreen(
     currentUser: UserProfile,
     infoKeamanan: String? = null,
     infoError: Boolean = false,
+    onSimpanFotoProfil: (String) -> Unit,
     onUjiAutoRefresh: () -> Unit,
     onUjiAutorisasiAdmin: () -> Unit,
     onLogout: () -> Unit,
     viewModel: TugasViewModel = viewModel()
 ) {
+    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    // Tiap kali akun yang login berubah, langsung muat ulang daftar tugas milik user tersebut
+    // Menyimpan target tombol kamera yang barusan diklik user (Foto Profil atau ID Tugas tertentu)
+    var targetKamera by remember { mutableStateOf<TargetKamera?>(null) }
+    // Pesan error khusus kalau user menolak izin kamera (hanya muncul bila ditolak)
+    var pesanTolakKamera by remember { mutableStateOf<String?>(null) }
+    var ditolakPermanen by remember { mutableStateOf(false) }
+
+    // Launcher kamera: membuka aplikasi kamera bawaan HP/Emulator dan mengembalikan Bitmap foto
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        val target = targetKamera
+        targetKamera = null
+        if (bitmap != null && target != null) {
+            val base64Jpeg = bitmapKeBase64Jpeg(bitmap)
+            when (target) {
+                TargetKamera.FotoProfil -> onSimpanFotoProfil(base64Jpeg)
+                is TargetKamera.FotoTugas ->
+                    viewModel.onEvent(TugasEvent.SimpanFotoTugas(target.tugasId, base64Jpeg))
+            }
+        }
+    }
+
+    // Launcher Runtime Permission CAMERA: hanya dipanggil saat user mau buka kamera tapi belum izinkan
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { diizinkan ->
+        if (diizinkan) {
+            // Akses kamera diizinkan -> langsung buka kamera sekarang juga
+            pesanTolakKamera = null
+            ditolakPermanen = false
+            cameraLauncher.launch(null)
+        } else {
+            // Akses kamera tidak diizinkan -> jangan buka kamera, tampilkan pesan ramah
+            targetKamera = null
+            val activity = context as? Activity
+            val bisaTanyaUlang = activity?.let {
+                ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.CAMERA)
+            } ?: false
+
+            if (bisaTanyaUlang) {
+                ditolakPermanen = false
+                pesanTolakKamera = "Izin kamera ditolak. Aplikasi tidak dapat membuka kamera."
+            } else {
+                // Ditolak permanen (2x di Android 11+) -> sediakan tombol Buka Pengaturan
+                ditolakPermanen = true
+                pesanTolakKamera = "Izin kamera ditolak permanen oleh sistem. Tidak dapat membuka kamera. Aktifkan izin kamera melalui Pengaturan Aplikasi jika ingin mengambil foto."
+            }
+        }
+    }
+
+    // Fungsi gerbang kamera: cek izin dulu; kalau sudah boleh langsung buka kamera, kalau belum minta izin
+    val bukaKameraUntuk: (TargetKamera) -> Unit = { target ->
+        targetKamera = target
+        val sudahDiizinkan = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (sudahDiizinkan) {
+            pesanTolakKamera = null
+            ditolakPermanen = false
+            cameraLauncher.launch(null)
+        } else {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    // Muat ulang data tugas khusus milik user yang sedang login setiap berganti akun
     LaunchedEffect(currentUser.id) {
         viewModel.muatDataPenggunaAktif()
     }
@@ -74,6 +168,20 @@ fun TugasScreen(
         currentUser = currentUser,
         infoKeamanan = infoKeamanan,
         infoError = infoError,
+        pesanTolakKamera = pesanTolakKamera,
+        ditolakPermanen = ditolakPermanen,
+        onBukaPengaturanIzin = {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+            context.startActivity(intent)
+        },
+        onAmbilFotoProfil = { bukaKameraUntuk(TargetKamera.FotoProfil) },
+        onHapusFotoProfil = { onSimpanFotoProfil("") },
+        onAmbilFotoTugas = { tugasId -> bukaKameraUntuk(TargetKamera.FotoTugas(tugasId)) },
+        onHapusFotoTugas = { tugasId ->
+            viewModel.onEvent(TugasEvent.SimpanFotoTugas(tugasId, ""))
+        },
         onUjiAutoRefresh = onUjiAutoRefresh,
         onUjiAutorisasiAdmin = onUjiAutorisasiAdmin,
         onLogout = onLogout,
@@ -87,6 +195,13 @@ fun TugasContent(
     currentUser: UserProfile,
     infoKeamanan: String?,
     infoError: Boolean,
+    pesanTolakKamera: String?,
+    ditolakPermanen: Boolean,
+    onBukaPengaturanIzin: () -> Unit,
+    onAmbilFotoProfil: () -> Unit,
+    onHapusFotoProfil: () -> Unit,
+    onAmbilFotoTugas: (Long) -> Unit,
+    onHapusFotoTugas: (Long) -> Unit,
     onUjiAutoRefresh: () -> Unit,
     onUjiAutorisasiAdmin: () -> Unit,
     onLogout: () -> Unit,
@@ -108,29 +223,49 @@ fun TugasContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        // Kartu profil & tombol pengujian fitur keamanan Pertemuan 13
+        // Kartu profil user + foto profil dari database Supabase + tombol uji token & logout
         KartuProfilKeamanan(
             user = currentUser,
             infoKeamanan = infoKeamanan,
             infoError = infoError,
+            onAmbilFotoProfil = onAmbilFotoProfil,
+            onHapusFotoProfil = onHapusFotoProfil,
             onUjiAutoRefresh = onUjiAutoRefresh,
             onUjiAutorisasiAdmin = onUjiAutorisasiAdmin,
             onLogout = onLogout
         )
 
-        // Kartu izin kamera (Runtime Permission)
-        CameraPermissionCard()
+        // Banner peringatan ini HANYA muncul jika user baru saja menolak izin saat mau membuka kamera
+        pesanTolakKamera?.let { pesanTolak ->
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = pesanTolak,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    if (ditolakPermanen) {
+                        OutlinedButton(onClick = onBukaPengaturanIzin) {
+                            Text("Buka Pengaturan Aplikasi")
+                        }
+                    }
+                }
+            }
+        }
 
-        // Kartu pengaturan lokal (DataStore)
         KartuPengaturan(state = state, onEvent = onEvent)
-
-        // Kartu tambah & daftar mata kuliah
         KartuMataKuliah(state = state, onEvent = onEvent)
-
-        // Form tambah / ubah tugas
         FormTugas(state = state, onEvent = onEvent)
 
-        // Menampilkan pesan sukses/error dari operasi CRUD
         state.pesan?.let { pesan ->
             Text(
                 text = pesan,
@@ -153,20 +288,29 @@ fun TugasContent(
             TextButton(onClick = { onEvent(TugasEvent.MuatUlang) }) { Text("Muat Ulang") }
         }
 
-        DaftarTugas(state = state, onEvent = onEvent)
+        DaftarTugas(
+            state = state,
+            onEvent = onEvent,
+            onAmbilFotoTugas = onAmbilFotoTugas,
+            onHapusFotoTugas = onHapusFotoTugas
+        )
     }
 }
 
-// Kartu profil user yang login + tombol demo Auto-Refresh Token & Autorisasi RBAC Admin + Logout
 @Composable
 private fun KartuProfilKeamanan(
     user: UserProfile,
     infoKeamanan: String?,
     infoError: Boolean,
+    onAmbilFotoProfil: () -> Unit,
+    onHapusFotoProfil: () -> Unit,
     onUjiAutoRefresh: () -> Unit,
     onUjiAutorisasiAdmin: () -> Unit,
     onLogout: () -> Unit
 ) {
+    // Decode foto profil Base64 dari database Supabase menjadi ImageBitmap sekali saja saat berubah
+    val fotoProfilBitmap = remember(user.fotoBase64) { base64KeImageBitmap(user.fotoBase64) }
+
     Card(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -175,12 +319,40 @@ private fun KartuProfilKeamanan(
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Avatar foto profil yang tersimpan di kolom `pengguna.foto_base64` Supabase
+                if (fotoProfilBitmap != null) {
+                    Image(
+                        bitmap = fotoProfilBitmap,
+                        contentDescription = "Foto profil pengguna",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = user.nama.take(1).uppercase(),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "${user.nama} (@${user.username})",
@@ -194,22 +366,35 @@ private fun KartuProfilKeamanan(
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
+
                 OutlinedButton(onClick = onLogout) {
                     Text("Logout")
                 }
             }
 
-            Text(
-                text = "Token: EncryptedSharedPreferences (AES256_SIV + AES256_GCM)",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-
+            // Tombol kamera langsung untuk mengambil & menyimpan Foto Profil ke database Supabase
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
+                    onClick = onAmbilFotoProfil,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (fotoProfilBitmap != null) "Ganti Foto Profil" else "Ambil Foto Profil")
+                }
+                if (fotoProfilBitmap != null) {
+                    OutlinedButton(onClick = onHapusFotoProfil) {
+                        Text("Hapus Foto")
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
                     onClick = onUjiAutoRefresh,
                     modifier = Modifier.weight(1f)
                 ) {
@@ -389,7 +574,9 @@ private fun FormTugas(
 @Composable
 private fun DaftarTugas(
     state: TugasUiState,
-    onEvent: (TugasEvent) -> Unit
+    onEvent: (TugasEvent) -> Unit,
+    onAmbilFotoTugas: (Long) -> Unit,
+    onHapusFotoTugas: (Long) -> Unit
 ) {
     when {
         state.sedangMemuat -> CircularProgressIndicator()
@@ -398,7 +585,9 @@ private fun DaftarTugas(
             KartuTugas(
                 tugas = tugas,
                 catatan = state.catatanPerTugas[tugas.id].orEmpty(),
-                onEvent = onEvent
+                onEvent = onEvent,
+                onAmbilFotoTugas = { onAmbilFotoTugas(tugas.id) },
+                onHapusFotoTugas = { onHapusFotoTugas(tugas.id) }
             )
         }
     }
@@ -408,12 +597,15 @@ private fun DaftarTugas(
 private fun KartuTugas(
     tugas: Tugas,
     catatan: List<Catatan>,
-    onEvent: (TugasEvent) -> Unit
+    onEvent: (TugasEvent) -> Unit,
+    onAmbilFotoTugas: () -> Unit,
+    onHapusFotoTugas: () -> Unit
 ) {
     var catatanBaru by remember(tugas.id) { mutableStateOf("") }
+    val fotoTugasBitmap = remember(tugas.fotoBase64) { base64KeImageBitmap(tugas.fotoBase64) }
 
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(
                     checked = tugas.selesai,
@@ -441,6 +633,37 @@ private fun KartuTugas(
                     }
                     TextButton(onClick = { onEvent(TugasEvent.Hapus(tugas.id)) }) {
                         Text("Hapus")
+                    }
+                }
+            }
+
+            // Menampilkan foto lampiran tugas yang tersimpan di kolom `tugas.foto_base64` Supabase
+            if (fotoTugasBitmap != null) {
+                Image(
+                    bitmap = fotoTugasBitmap,
+                    contentDescription = "Foto lampiran tugas ${tugas.nama}",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+            }
+
+            // Tombol kamera langsung untuk mengambil / mengganti / menghapus foto lampiran tugas
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onAmbilFotoTugas,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (fotoTugasBitmap != null) "Ganti Foto Tugas" else "Ambil Foto Tugas")
+                }
+                if (fotoTugasBitmap != null) {
+                    TextButton(onClick = onHapusFotoTugas) {
+                        Text("Hapus Foto")
                     }
                 }
             }

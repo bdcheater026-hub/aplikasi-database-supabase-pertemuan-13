@@ -13,35 +13,25 @@ import kotlinx.coroutines.launch
 /**
  * AuthViewModel.kt
  *
- * Otak pengatur sesi autentikasi aplikasi.
- * Tugas utamanya:
- * 1. Session Persistence: Begitu aplikasi dibuka ulang dari Recent Apps, blok `init` langsung
- *    mengecek apakah masih ada token di EncryptedSharedPreferences. Kalau masih valid (atau
- *    berhasil diperbarui otomatis pakai Refresh Token), user langsung masuk ke Dashboard.
- * 2. Menangkap sinyal `sessionExpiredEvents` dari TokenAuthenticator kalau Refresh Token juga
- *    sudah kedaluwarsa, lalu otomatis mengarahkan user kembali ke layar Login (tidak macet di error).
- * 3. Memproses tombol Login, Register, Uji Token Expired, Uji Endpoint Admin (RBAC), dan Logout.
+ * Otak pengatur sesi autentikasi aplikasi (Login, Register, Session Persistence,
+ * Auto-Refresh Token, Uji Autorisasi RBAC, Simpan/Hapus Foto Profil ke Supabase, dan Logout).
  */
 class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     private val authRepo = AuthRepository(application)
 
-    // _state cuma bisa diubah di dalam ViewModel ini; `state` dibaca oleh UI Compose
     private val _state = MutableStateFlow<AuthUiState>(AuthUiState.CheckingSession)
     val state: StateFlow<AuthUiState> = _state.asStateFlow()
 
     init {
-        // Dengarkan notifikasi jika Refresh Token ikut habis -> langsung kembalikan layar ke Login
         viewModelScope.launch {
             authRepo.sessionExpiredEvents.collect { alasan ->
                 _state.value = AuthUiState.Unauthenticated(pesanError = alasan)
             }
         }
-        // Cek sesi yang tersimpan saat aplikasi baru dibuka
         cekSesiTersimpan()
     }
 
-    // Mengecek token lokal lalu memverifikasinya ke server lewat GET /api/auth/profile
     private fun cekSesiTersimpan() {
         if (!authRepo.isLoggedIn()) {
             _state.value = AuthUiState.Unauthenticated()
@@ -54,8 +44,6 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     _state.value = AuthUiState.Authenticated(user = profil)
                 }
                 .onFailure { err ->
-                    // Kalau gagal cuma karena sinyal HP putus sementara dan token lokal masih ada,
-                    // tampilkan profil tersimpan dulu. Tapi kalau token sudah dihapus karena 401, balik ke Login.
                     val cached = authRepo.getCachedUser()
                     if (authRepo.isLoggedIn() && cached != null) {
                         _state.value = AuthUiState.Authenticated(
@@ -72,7 +60,6 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Dipanggil saat user menekan tombol "Masuk Sekarang" di halaman Login
     fun login(identifier: String, password: String) {
         _state.value = AuthUiState.Loading
         viewModelScope.launch {
@@ -91,7 +78,6 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Dipanggil saat user menekan tombol "Daftar & Masuk" di halaman Register
     fun register(
         nama: String,
         username: String,
@@ -116,7 +102,32 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Dipanggil saat user klik tombol "Uji Token Expired" buat demo Auto-Refresh Token
+    // Simpan foto profil hasil kamera (Base64 JPEG) ke tabel `pengguna` di Supabase
+    fun simpanFotoProfil(fotoBase64: String) {
+        val current = _state.value as? AuthUiState.Authenticated ?: return
+        viewModelScope.launch {
+            authRepo.simpanFotoProfil(fotoBase64)
+                .onSuccess { profilBaru ->
+                    val pesan = if (fotoBase64.isBlank()) {
+                        "Foto profil berhasil dihapus dari database."
+                    } else {
+                        "Foto profil berhasil disimpan ke database Supabase."
+                    }
+                    _state.value = AuthUiState.Authenticated(
+                        user = profilBaru,
+                        infoKeamanan = pesan,
+                        infoError = false
+                    )
+                }
+                .onFailure { err ->
+                    _state.value = current.copy(
+                        infoKeamanan = "Gagal menyimpan foto profil: ${err.message}",
+                        infoError = true
+                    )
+                }
+        }
+    }
+
     fun ujiAutoRefreshToken() {
         val current = _state.value as? AuthUiState.Authenticated ?: return
         viewModelScope.launch {
@@ -141,7 +152,6 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Dipanggil saat user klik tombol "Uji Endpoint Admin" buat demo Autorisasi RBAC (200 OK vs 403 Forbidden)
     fun ujiAutorisasiAdmin() {
         val current = _state.value as? AuthUiState.Authenticated ?: return
         viewModelScope.launch {
@@ -163,7 +173,6 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Dipanggil saat user klik Logout: cabut token di server + bersihkan penyimpanan lokal + balik ke Login
     fun logout() {
         viewModelScope.launch {
             authRepo.logout()

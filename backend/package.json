@@ -5,9 +5,10 @@
   "description": "Backend Serverless di Cloudflare Workers untuk Aplikasi Daftar Tugas Kuliah 028 (Database: Supabase).",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --ip 0.0.0.0 --port 8787",
     "deploy": "wrangler deploy",
-    "test:live": "node scripts/tes-live.mjs"
+    "test:live": "node scripts/tes-live.mjs",
+    "test:local": "node -e \"process.env.API_URL='http://127.0.0.1:8787'; import('./scripts/tes-live.mjs')\""
   },
   "devDependencies": {
     "wrangler": "^4.14.0"
