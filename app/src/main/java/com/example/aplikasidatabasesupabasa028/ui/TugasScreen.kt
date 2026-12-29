@@ -390,6 +390,9 @@ private fun KartuProfilKeamanan(
                 }
             }
 
+            // Tombol khusus Admin hanya ditampilkan di UI jika role pengguna adalah Admin
+            // (di sisi server, endpoint /api/admin/statistik tetap menolak 403 jika ditembak langsung lewat Postman)
+            val isAdmin = user.role.equals("Admin", ignoreCase = true)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -400,11 +403,13 @@ private fun KartuProfilKeamanan(
                 ) {
                     Text("Uji Token Expired")
                 }
-                OutlinedButton(
-                    onClick = onUjiAutorisasiAdmin,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Uji Endpoint Admin")
+                if (isAdmin) {
+                    OutlinedButton(
+                        onClick = onUjiAutorisasiAdmin,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Statistik Admin")
+                    }
                 }
             }
 
