@@ -10,8 +10,11 @@ import java.io.IOException
 /**
  * TugasRepository.kt
  *
- * Perantara antara TugasViewModel dengan API CRUD (mata_kuliah, tugas + foto lampiran, catatan)
- * serta DataStore lokal untuk pengaturan non-sensitif.
+ * Penghubung antara TugasViewModel dengan endpoint CRUD (mata_kuliah, tugas + foto lampiran, catatan)
+ * serta Jetpack DataStore lokal untuk pengaturan ringan yang tidak sensitif.
+ *
+ * Semua request di sini memakai `RetrofitClient.getApi(context)`, sehingga otomatis membawa
+ * Header `Authorization: Bearer <access_token>` dan otomatis refresh jika Access Token expired.
  */
 class TugasRepository(
     context: Context,
@@ -21,13 +24,14 @@ class TugasRepository(
     private val api: ApiService = RetrofitClient.getApi(appContext)
     private val tokenManager = TokenManager.getInstance(appContext)
 
+    // ---------- Pengaturan lokal non-sensitif (DataStore) ----------
     val namaPengguna: Flow<String> = pengaturan.namaPengguna
     val hanyaBelumSelesai: Flow<Boolean> = pengaturan.hanyaBelumSelesai
 
     suspend fun simpanNama(nama: String) = pengaturan.simpanNama(nama)
     suspend fun simpanHanyaBelumSelesai(nilai: Boolean) = pengaturan.simpanHanyaBelumSelesai(nilai)
 
-    // ---------- Mata kuliah ----------
+    // ---------- Operasi CRUD Mata Kuliah ----------
     suspend fun ambilMataKuliah() = panggilApi { api.ambilMataKuliah() }
 
     suspend fun tambahMataKuliah(nama: String, dosen: String) =
@@ -35,7 +39,7 @@ class TugasRepository(
 
     suspend fun hapusMataKuliah(id: Long) = panggilApi { api.hapusMataKuliah(id) }
 
-    // ---------- Tugas + Foto Lampiran ----------
+    // ---------- Operasi CRUD Tugas & Foto Lampiran ----------
     suspend fun ambilTugas(hanyaBelumSelesai: Boolean) =
         panggilApi { api.ambilTugas(if (hanyaBelumSelesai) true else null) }
 
@@ -48,13 +52,14 @@ class TugasRepository(
     suspend fun ubahStatusSelesai(id: Long, selesai: Boolean) =
         panggilApi { api.ubahTugas(id, UbahTugasRequest(selesai = selesai)) }
 
-    // Simpan foto kamera (Base64 JPEG) ke kolom `foto_base64` tugas di database Supabase (kirim "" untuk hapus)
+    // Simpan foto hasil kamera (Base64 JPEG) ke kolom `foto_base64` tugas di Supabase
+    // Kirim string kosong "" untuk menghapus foto lampiran
     suspend fun simpanFotoTugas(id: Long, fotoBase64: String) =
         panggilApi { api.ubahTugas(id, UbahTugasRequest(fotoBase64 = fotoBase64)) }
 
     suspend fun hapusTugas(id: Long) = panggilApi { api.hapusTugas(id) }
 
-    // ---------- Catatan ----------
+    // ---------- Operasi CRUD Catatan Tugas ----------
     suspend fun ambilCatatan() = panggilApi { api.ambilCatatan() }
 
     suspend fun tambahCatatan(tugasId: Long, isi: String) =
@@ -62,6 +67,8 @@ class TugasRepository(
 
     suspend fun hapusCatatan(id: Long) = panggilApi { api.hapusCatatan(id) }
 
+    // Pembungkus try-catch jaringan: jika masih 401 setelah TokenAuthenticator mencoba refresh,
+    // berarti sesi benar-benar berakhir -> hapus token lokal & arahkan kembali ke halaman Login
     private suspend inline fun <T> panggilApi(blok: () -> T): Result<T> = try {
         Result.success(blok())
     } catch (e: CancellationException) {

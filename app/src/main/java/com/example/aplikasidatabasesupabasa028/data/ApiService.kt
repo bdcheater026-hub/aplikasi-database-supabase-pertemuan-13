@@ -11,25 +11,33 @@ import retrofit2.http.Query
 /**
  * ApiService.kt
  *
- * Daftar seluruh endpoint REST API backend Cloudflare Workers.
- * Semua header `Authorization: Bearer <token>` disisipkan otomatis oleh `AuthInterceptor`.
+ * Interface Retrofit berisi daftar lengkap seluruh endpoint REST API di Cloudflare Workers.
+ * Kita tidak perlu menulis `@Header("Authorization")` satu per satu di sini karena
+ * `AuthInterceptor.kt` sudah otomatis menyisipkan `Authorization: Bearer <access_token>`
+ * pada setiap request yang membutuhkan autentikasi.
  */
 interface ApiService {
 
     // ---------------- AUTENTIKASI, PROFIL & AUTORISASI ----------------
 
+    // Daftar akun baru -> password di-hash PBKDF2-SHA256 di server, balas Access + Refresh Token
     @POST("api/auth/register")
     suspend fun register(@Body request: RegisterRequest): AuthResponse
 
+    // Login pakai username atau email + password -> balas Access + Refresh Token
     @POST("api/auth/login")
     suspend fun login(@Body request: LoginRequest): AuthResponse
 
+    // Memakai `Call<AuthResponse>` (sinkron) karena dipanggil langsung oleh OkHttp TokenAuthenticator
+    // tepat ketika server membalas HTTP 401 (Access Token kedaluwarsa)
     @POST("api/auth/refresh")
     fun refreshSync(@Body request: RefreshTokenRequest): Call<AuthResponse>
 
+    // Logout: mencabut Refresh Token di tabel sesi_refresh supaya token lama tidak bisa dipakai lagi
     @POST("api/auth/logout")
     suspend fun logout(@Body request: LogoutRequest): SuksesResponse
 
+    // Ambil profil user aktif (termasuk foto_base64 dari tabel pengguna di Supabase)
     @GET("api/auth/profile")
     suspend fun ambilProfil(): UserProfile
 
@@ -37,10 +45,11 @@ interface ApiService {
     @PATCH("api/auth/profile")
     suspend fun updateProfil(@Body request: UpdateProfilRequest): UserProfile
 
+    // Endpoint khusus Role Admin untuk membuktikan Autorisasi RBAC (Admin 200 OK, Mahasiswa 403 Forbidden)
     @GET("api/admin/statistik")
     suspend fun ambilStatistikAdmin(): AdminStatistikResponse
 
-    // ---------------- MATA KULIAH ----------------
+    // ---------------- MATA KULIAH (WAJIB BEARER TOKEN + PEMILIK DATA) ----------------
 
     @GET("api/mata-kuliah")
     suspend fun ambilMataKuliah(): List<MataKuliah>
@@ -51,7 +60,7 @@ interface ApiService {
     @DELETE("api/mata-kuliah")
     suspend fun hapusMataKuliah(@Query("id") id: Long): SuksesResponse
 
-    // ---------------- TUGAS KULIAH ----------------
+    // ---------------- TUGAS KULIAH + FOTO LAMPIRAN (WAJIB BEARER + PEMILIK) ----------------
 
     @GET("api/tugas")
     suspend fun ambilTugas(@Query("belum_selesai") belumSelesai: Boolean? = null): List<Tugas>
@@ -59,13 +68,14 @@ interface ApiService {
     @POST("api/tugas")
     suspend fun tambahTugas(@Body request: BuatTugasRequest): Tugas
 
+    // Bisa dipakai ubah nama, mata kuliah, centang selesai, ataupun simpan/hapus foto_base64 tugas
     @PATCH("api/tugas")
     suspend fun ubahTugas(@Query("id") id: Long, @Body request: UbahTugasRequest): Tugas
 
     @DELETE("api/tugas")
     suspend fun hapusTugas(@Query("id") id: Long): SuksesResponse
 
-    // ---------------- CATATAN TUGAS ----------------
+    // ---------------- CATATAN TUGAS (WAJIB BEARER + PEMILIK) ----------------
 
     @GET("api/catatan")
     suspend fun ambilCatatan(): List<Catatan>

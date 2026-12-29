@@ -13,25 +13,33 @@ import kotlinx.coroutines.launch
 /**
  * AuthViewModel.kt
  *
- * Otak pengatur sesi autentikasi aplikasi (Login, Register, Session Persistence,
- * Auto-Refresh Token, Uji Autorisasi RBAC, Simpan/Hapus Foto Profil ke Supabase, dan Logout).
+ * Otak pengatur seluruh siklus sesi pengguna di aplikasi Android:
+ * 1. Mengecek sesi tersimpan saat aplikasi baru dibuka (Session Persistence).
+ * 2. Menangani Login, Register, Update/Hapus Foto Profil ke Supabase, dan Logout.
+ * 3. Menangkap sinyal `sessionExpiredEvents` kalau Refresh Token ikut kedaluwarsa (> 7 hari)
+ *    supaya layar otomatis kembali ke halaman Login tanpa macet di pesan error.
+ * 4. Menyediakan tombol uji Auto-Refresh Token dan uji Autorisasi RBAC Admin buat demo.
  */
 class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     private val authRepo = AuthRepository(application)
 
+    // _state hanya bisa diubah di dalam ViewModel; `state` dibaca oleh UI Jetpack Compose
     private val _state = MutableStateFlow<AuthUiState>(AuthUiState.CheckingSession)
     val state: StateFlow<AuthUiState> = _state.asStateFlow()
 
     init {
+        // Pantau sinyal jika Refresh Token ikut kedaluwarsa -> otomatis kembalikan layar ke Login
         viewModelScope.launch {
             authRepo.sessionExpiredEvents.collect { alasan ->
                 _state.value = AuthUiState.Unauthenticated(pesanError = alasan)
             }
         }
+        // Cek apakah user sebelumnya sudah login saat aplikasi baru dibuka
         cekSesiTersimpan()
     }
 
+    // Validasi token tersimpan ke GET /api/auth/profile (kalau Access Token habis, otomatis di-refresh)
     private fun cekSesiTersimpan() {
         if (!authRepo.isLoggedIn()) {
             _state.value = AuthUiState.Unauthenticated()
@@ -60,6 +68,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Dipanggil saat user menekan tombol "Masuk Sekarang" di AuthScreen
     fun login(identifier: String, password: String) {
         _state.value = AuthUiState.Loading
         viewModelScope.launch {
@@ -78,6 +87,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Dipanggil saat user menekan tombol "Daftar & Masuk" di AuthScreen
     fun register(
         nama: String,
         username: String,
@@ -102,7 +112,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Simpan foto profil hasil kamera (Base64 JPEG) ke tabel `pengguna` di Supabase
+    // Dipanggil setelah kamera mengembalikan foto profil (atau tombol Hapus Foto diklik)
     fun simpanFotoProfil(fotoBase64: String) {
         val current = _state.value as? AuthUiState.Authenticated ?: return
         viewModelScope.launch {
@@ -128,6 +138,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Dipanggil saat klik tombol "Uji Token Expired" buat membuktikan auto-refresh token bekerja
     fun ujiAutoRefreshToken() {
         val current = _state.value as? AuthUiState.Authenticated ?: return
         viewModelScope.launch {
@@ -152,6 +163,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Dipanggil saat klik tombol "Uji Endpoint Admin" buat demo Autorisasi RBAC (200 vs 403)
     fun ujiAutorisasiAdmin() {
         val current = _state.value as? AuthUiState.Authenticated ?: return
         viewModelScope.launch {
@@ -173,6 +185,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Dipanggil saat klik Logout: cabut Refresh Token di server + hapus token lokal + balik ke Login
     fun logout() {
         viewModelScope.launch {
             authRepo.logout()
